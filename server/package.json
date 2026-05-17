@@ -1,0 +1,25 @@
+{
+  "name": "learnai-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "nodemon src/index.js",
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.3.1",
+    "express": "^4.18.4",
+    "mongoose": "^8.13.0",
+    "morgan": "^1.10.0",
+    "openai": "^4.10.0",
+    "zod": "^3.23.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.1"
+  }
+}
