@@ -16,13 +16,14 @@ const RoadmapStepSchema = z.object({
 const TopicExplanationRequestSchema = z.object({
   step: RoadmapStepSchema,
   parentTopic: z.string().min(1),
+  level: z.enum(['beginner', 'intermediate', 'advanced']).optional().default('beginner'),
 });
 
 const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 router.post('/', validateBody(TopicExplanationRequestSchema), asyncHandler(async (req, res) => {
-  const { step, parentTopic } = req.body;
-  const content = await getTopicExplanation(step, parentTopic);
+  const { step, parentTopic, level } = req.body;
+  const content = await getTopicExplanation(step, parentTopic, level);
   res.json(content);
 }));
 

@@ -10,48 +10,86 @@ const RoadmapStepSchema = z.object({
 });
 
 const RoadmapResponseSchema = z.object({
-  items: z.array(RoadmapStepSchema).length(5),
+  items: z.array(RoadmapStepSchema).min(7).max(8),
 });
-
-const ROADMAP_PHRASES = {
-  beginner: [
-    { phase: 'Foundations', desc: 'Build a strong base with core terminology and intuition.' },
-    { phase: 'Core Building Blocks', desc: 'Learn the essential primitives you will use everywhere.' },
-    { phase: 'Hands-on Practice', desc: 'Apply what you learned through small, guided exercises.' },
-    { phase: 'Real-World Patterns', desc: 'Recognize the recurring patterns experts rely on daily.' },
-    { phase: 'Capstone & Review', desc: 'Consolidate everything by building one end-to-end project.' },
-  ],
-  intermediate: [
-    { phase: 'Concept Refresher', desc: 'A fast recap to anchor advanced material on solid ground.' },
-    { phase: 'Deep Dives', desc: 'Investigate the internals and trade-offs of each technique.' },
-    { phase: 'Design Patterns', desc: 'Master the idioms used in production-grade systems.' },
-    { phase: 'Performance & Edge Cases', desc: 'Profile, optimize, and handle the tricky 1%.' },
-    { phase: 'Architecture & Review', desc: 'Tie it together by designing a non-trivial system.' },
-  ],
-  advanced: [
-    { phase: 'Theoretical Underpinnings', desc: 'Re-examine the math/CS theory behind the practice.' },
-    { phase: 'Advanced Techniques', desc: 'Cutting-edge approaches used by leading practitioners.' },
-    { phase: 'Systems & Scalability', desc: 'Build for high-throughput, distributed environments.' },
-    { phase: 'Research & Frontiers', desc: 'Read papers, evaluate trade-offs, form opinions.' },
-    { phase: 'Mastery Project', desc: 'Ship something novel that demonstrates expert command.' },
-  ],
-};
-
-const GOAL_FLAVOR = {
-  academics: 'with emphasis on conceptual depth, derivations, and exam-style questions',
-  interview: 'with emphasis on patterns frequently asked in technical interviews',
-};
 
 function parseJsonCandidate(value) {
   if (typeof value !== 'string') return null;
+  
+  // Try direct parse first
   try {
-    return JSON.parse(value.trim());
-  } catch {
-    return null;
+    const result = JSON.parse(value.trim());
+    console.log('[parseJsonCandidate] Direct parse succeeded');
+    return result;
+  } catch (e) {
+    console.log('[parseJsonCandidate] Direct parse failed:', e.message);
   }
+  
+  // If that fails, try to extract JSON from markdown blocks
+  const jsonMatch = value.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (jsonMatch && jsonMatch[1]) {
+    console.log('[parseJsonCandidate] Markdown block found, attempting parse');
+    try {
+      const result = JSON.parse(jsonMatch[1].trim());
+      console.log('[parseJsonCandidate] Markdown block parse succeeded');
+      return result;
+    } catch (e) {
+      console.log('[parseJsonCandidate] Markdown block parse failed:', e.message);
+    }
+  }
+  
+  // Try to extract JSON object/array from anywhere in the text
+  const jsonStart = value.indexOf('{') !== -1 ? value.indexOf('{') : value.indexOf('[');
+  if (jsonStart !== -1) {
+    const jsonEnd = Math.max(value.lastIndexOf('}'), value.lastIndexOf(']'));
+    if (jsonEnd > jsonStart) {
+      console.log('[parseJsonCandidate] Attempting extraction from char', jsonStart, 'to', jsonEnd);
+      try {
+        const extracted = value.substring(jsonStart, jsonEnd + 1);
+        const result = JSON.parse(extracted);
+        console.log('[parseJsonCandidate] Extraction and parse succeeded');
+        return result;
+      } catch (e) {
+        console.log('[parseJsonCandidate] Extraction parse failed:', e.message);
+      }
+    }
+  }
+  
+  // Fallback: try to fix single quotes and trailing commas
+  let fixed = value;
+  // Replace single quotes with double quotes (for values and arrays)
+  fixed = fixed.replace(/'/g, '"');
+  // Remove trailing commas before } or ]
+  fixed = fixed.replace(/,\s*([}\]])/g, '$1');
+  // Remove any non-JSON leading/trailing text
+  const firstBrace = fixed.indexOf('{');
+  const lastBrace = fixed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    fixed = fixed.substring(firstBrace, lastBrace + 1);
+  }
+  try {
+    const result = JSON.parse(fixed);
+    console.log('[parseJsonCandidate] Fallback fixed-JSON parse succeeded');
+    return result;
+  } catch (e) {
+    console.log('[parseJsonCandidate] Fallback fixed-JSON parse failed:', e.message);
+  }
+  console.log('[parseJsonCandidate] All attempts failed, returning null');
+  return null;
 }
 
 function extractOpenAIResponse(response) {
+  // Handle Ollama format first
+  if (response.response && typeof response.response === 'string') {
+    console.log('Ollama response detected:', response.response.substring(0, 200));
+    const parsed = parseJsonCandidate(response.response);
+    if (parsed) {
+      console.log('Successfully parsed Ollama response');
+      return parsed;
+    }
+  }
+
+  // Handle OpenAI format
   if (response.choices?.[0]?.text) {
     const parsed = parseJsonCandidate(response.choices[0].text);
     if (parsed) return parsed;
@@ -89,30 +127,97 @@ function extractOpenAIResponse(response) {
 function safeParseResponse(response) {
   const parsed = extractOpenAIResponse(response);
   if (!parsed || typeof parsed !== 'object') {
+    console.error('[safeParseResponse] Parsed object is invalid:', parsed);
     throw new Error('OpenAI returned invalid JSON or unexpected response shape');
   }
-  return RoadmapResponseSchema.parse(parsed);
+  
+  try {
+    const result = RoadmapResponseSchema.parse(parsed);
+    console.log('[safeParseResponse] Schema validation succeeded');
+    return result;
+  } catch (error) {
+    console.error('[safeParseResponse] Schema validation failed:');
+    console.error('Parsed object:', JSON.stringify(parsed, null, 2).substring(0, 500));
+    console.error('Validation error:', error.message);
+    throw error;
+  }
 }
 
 function fallbackRoadmap(topic, level, goal) {
-  const template = ROADMAP_PHRASES[level] || ROADMAP_PHRASES.beginner;
-  const flavor = GOAL_FLAVOR[goal] || '';
-
-  return template.map((step, index) => ({
-    id: index + 1,
-    title: `${step.phase}: ${topic}`,
-    description: `${step.desc} Tailored ${flavor}.`,
-    status: index === 0 ? 'unlocked' : 'locked',
-    topics: [
-      index === 0 ? `What is ${topic}?` : `${step.phase} in ${topic}`,
-      'Key concepts and motivation',
-      'Common pitfalls and practice',
-    ],
-  }));
+  const levelDescriptor = level === 'beginner' ? 'foundational' : level === 'intermediate' ? 'practical' : 'advanced';
+  const goalNote = goal === 'academics' ? 'for academic understanding' : 'for interview preparation';
+  
+  return [
+    {
+      id: 1,
+      title: `${topic} Fundamentals`,
+      description: `Essential foundations and core concepts in ${topic}. ${goalNote}`,
+      status: 'unlocked',
+      topics: [`What is ${topic}?`, 'Core principles', 'Key terminology'],
+    },
+    {
+      id: 2,
+      title: `${topic} - Practical Basics`,
+      description: `Hands-on introduction to ${topic} concepts and ${levelDescriptor} tools.`,
+      status: 'locked',
+      topics: ['Getting started', 'Basic implementation', 'Common patterns'],
+    },
+    {
+      id: 3,
+      title: `${topic} - Core Techniques`,
+      description: `Build deeper understanding of core techniques in ${topic}.`,
+      status: 'locked',
+      topics: ['Standard methods', 'Best practices', 'Optimization basics'],
+    },
+    {
+      id: 4,
+      title: `${topic} - Problem Solving`,
+      description: `Apply ${topic} concepts to real-world problems.`,
+      status: 'locked',
+      topics: ['Problem analysis', 'Solution design', 'Implementation strategies'],
+    },
+    {
+      id: 5,
+      title: `${topic} - Advanced Concepts`,
+      description: `Explore more sophisticated approaches and edge cases in ${topic}.`,
+      status: 'locked',
+      topics: ['Advanced techniques', 'Performance considerations', 'Edge cases'],
+    },
+    {
+      id: 6,
+      title: `${topic} - Integration & Systems`,
+      description: `Integrate ${topic} into larger systems and workflows.`,
+      status: 'locked',
+      topics: ['System design', 'Integration patterns', 'Production considerations'],
+    },
+    {
+      id: 7,
+      title: `${topic} - Mastery & Applications`,
+      description: `Master ${topic} through building end-to-end projects and applications.`,
+      status: 'locked',
+      topics: ['Project design', 'Real-world applications', 'Future directions'],
+    },
+  ];
 }
 
 export async function generateRoadmap(topic, level, goal) {
-  const prompt = `Generate a personalized 5-step roadmap for the topic "${topic}" at the "${level}" level with the goal "${goal}". Return JSON only in this exact shape: { "items": [{ "id": number, "title": string, "description": string, "status": "locked" | "unlocked" | "completed", "topics": [string, string, string] }] }. The first step must have status \"unlocked\" and all remaining steps must be \"locked\". Each step must include exactly 3 topics. Do not include any extra fields.`;
+  const levelContext = level === 'beginner' ? 'for complete beginners with no prior knowledge' : level === 'intermediate' ? 'for someone with intermediate knowledge who wants to go deeper' : 'for advanced learners ready for cutting-edge concepts';
+  const goalContext = goal === 'academics' ? 'with emphasis on conceptual depth and understanding' : 'with emphasis on practical skills and common interview patterns';
+  
+  const prompt = `Generate a 7-8 step learning roadmap for "${topic}" at the "${level}" level ${levelContext}. Goal: ${goalContext}.
+
+Each step should be a topic area (not a phase). Return JSON ONLY in this exact format:
+{ "items": [{ "id": number, "title": string, "description": string, "status": "locked"|"unlocked"|"completed", "topics": [string, string, string] }] }
+
+IMPORTANT INSTRUCTIONS:
+- Generate 7-8 steps total (7 or 8 only)
+- First step status MUST be "unlocked", all others "locked"
+- Each title should be a KEY TOPIC OR TOPIC COMBINATION (not "Phase 1", "Foundations", etc.)
+- Each description explains why this step matters for learning ${topic}
+- Each step has exactly 3 subtopics within that main topic
+- Titles should be like: "Linear Algebra & Calculus", not "Foundations: ${topic}"
+- Do NOT add any extra fields
+- Make the learning path logical and progressive based on ${level} level`;
 
   try {
     const response = await createLLMResponse({

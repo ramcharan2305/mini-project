@@ -15,14 +15,51 @@ const QuizResponseSchema = z.object({
 
 function parseJsonCandidate(value) {
   if (typeof value !== 'string') return null;
+  
+  // Try direct parse first
   try {
     return JSON.parse(value.trim());
   } catch {
+    // If that fails, try to extract JSON from markdown blocks
+    const jsonMatch = value.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (jsonMatch && jsonMatch[1]) {
+      try {
+        return JSON.parse(jsonMatch[1].trim());
+      } catch {
+        // Continue to next attempt
+      }
+    }
+    
+    // Try to extract JSON object/array from anywhere in the text
+    const jsonStart = value.indexOf('{') !== -1 ? value.indexOf('{') : value.indexOf('[');
+    if (jsonStart !== -1) {
+      const jsonEnd = Math.max(value.lastIndexOf('}'), value.lastIndexOf(']'));
+      if (jsonEnd > jsonStart) {
+        try {
+          return JSON.parse(value.substring(jsonStart, jsonEnd + 1));
+        } catch {
+          // Continue
+        }
+      }
+    }
+    
     return null;
   }
 }
 
 function extractOpenAIResponse(response) {
+  // Handle Ollama format first
+  if (response.response && typeof response.response === 'string') {
+    console.log('[QuizGenerator] Ollama response detected:', response.response.substring(0, 200));
+    const parsed = parseJsonCandidate(response.response);
+    if (parsed) {
+      console.log('[QuizGenerator] Successfully parsed Ollama response');
+      return parsed;
+    }
+    console.log('[QuizGenerator] Failed to parse Ollama response');
+  }
+
+  // Handle OpenAI format
   if (response.choices?.[0]?.text) {
     const parsed = parseJsonCandidate(response.choices[0].text);
     if (parsed) return parsed;
